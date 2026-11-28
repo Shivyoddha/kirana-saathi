@@ -12,7 +12,9 @@ Choose a language, describe your shop, review the resulting profile, and start a
 docker compose up --build
 ```
 
-Open **http://localhost:8080**. Select a language and choose **Explore a sample shop**. Fourteen labelled sample exchanges produce six purchase signals, three unavailable-product requests and two appreciations. Sample and real shops use separate workspaces.
+Open **http://localhost:8080**. Select a language and choose **Explore a sample shop**. The sample includes a fictional owner and five fictional customers. Open Conversations to filter by customer and play their scripted exchanges; open Insights to hear the summary using device text-to-speech. These are spoken transcripts, not recorded customer audio. [USB phone testing](docs/local-phone-test.md).
+
+Fourteen labelled sample exchanges produce six purchase signals, three unavailable-product requests and two appreciations. Sample and real shops use separate workspaces.
 
 No `.env` file is required. The server and demo start without API keys. Short-form device dictation can work where the browser/phone supports it; it is clearly separate from continuous Wispr transcription. Type or dictate a conversation to exercise the no-key English/Hindi rules, or configure Gemini for general multilingual extraction. The basic rules deliberately cover a small catalogue and do not pretend to be a general AI model.
 
@@ -31,7 +33,7 @@ Install on Android 7 / API 24 or newer. These release-mode APKs use the **develo
 
 Start the backend, open **Connection / Shop settings → Shop server**, and enter your computer's LAN IP, such as `http://192.168.1.10:8080` (phone and computer on the same Wi-Fi). Android emulator: `http://10.0.2.2:8080`. For remote use, deploy behind HTTPS. Local HTTP is enabled for the hackathon prototype.
 
-Grant microphone permission. The owner must start listening while the app is visible. After starting, the service continues when the screen locks or another app is opened, with a persistent Stop notification. Swiping the app away stops its service. Actual screen-locked recording still needs physical-device verification; there was no connected Android device during development.
+Grant microphone permission. The owner must start listening while the app is visible. After starting, the service continues when the screen locks or another app is opened, with a persistent Stop notification. Swiping the app away stops its service. App launch, sample customer browsing, interaction playlist playback, summary playback and stopping speech were verified on a connected Android 14 phone over USB. Continuous screen-locked recording still needs verification with live Wispr access.
 
 ## Enable live voice and multilingual AI
 

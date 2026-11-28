@@ -101,6 +101,9 @@ class _KiranaAppState extends State<KiranaApp> {
   String language = 'en', error = '', search = '', filter = 'all';
   Timer? poll;
   bool polling = false;
+  bool playingAudio = false;
+  Timer? playbackPoll;
+  String customerFilter = '';
   Map<String, dynamic> draft = {};
   List<Map<String, dynamic>> get events =>
       List<Map<String, dynamic>>.from(state['events'] ?? []);
@@ -123,6 +126,12 @@ class _KiranaAppState extends State<KiranaApp> {
   Future<void> initialize() async {
     final token = await prefs.getString('shop_token') ?? const Uuid().v4();
     await prefs.setString('shop_token', token);
+    final launch = await voice.launchOptions();
+    final launchServer = launch['server'] as String?;
+    if (launchServer != null &&
+        ['http', 'https'].contains(Uri.tryParse(launchServer)?.scheme)) {
+      await prefs.setString('server', launchServer);
+    }
     api = ShopApi(token, base: await prefs.getString('server'));
     language = await prefs.getString('language') ?? 'en';
     sample = await prefs.getBool('sample') ?? false;
@@ -139,6 +148,9 @@ class _KiranaAppState extends State<KiranaApp> {
       setState(() {
         ready = true;
       });
+    }
+    if (launch['demo'] == true && mounted) {
+      await openSample();
     }
     poll = Timer.periodic(const Duration(seconds: 6), (_) async {
       if (stage != 2 || busy || polling) {
@@ -299,6 +311,7 @@ class _KiranaAppState extends State<KiranaApp> {
   @override
   void dispose() {
     poll?.cancel();
+    playbackPoll?.cancel();
     voice.dispose();
     speech.cancel();
     setupController.dispose();
@@ -381,6 +394,61 @@ class _KiranaAppState extends State<KiranaApp> {
             ],
           ),
         );
+
+  Future<void> playText(String text, {String locale = 'en'}) async {
+    await perform(() async {
+      await voice.speak(text, locale);
+      playingAudio = true;
+      playbackPoll?.cancel();
+      var ticks = 0;
+      playbackPoll = Timer.periodic(const Duration(milliseconds: 700), (
+        timer,
+      ) async {
+        ticks++;
+        try {
+          if (ticks > 2 && !await voice.isSpeaking()) {
+            timer.cancel();
+            if (mounted) {
+              setState(() {
+                playingAudio = false;
+              });
+            }
+          }
+        } catch (_) {
+          timer.cancel();
+          if (mounted) {
+            setState(() {
+              playingAudio = false;
+            });
+          }
+        }
+      });
+    });
+  }
+
+  Future<void> stopAudio() async {
+    playbackPoll?.cancel();
+    await voice.stopSpeaking();
+    if (mounted) {
+      setState(() {
+        playingAudio = false;
+      });
+    }
+  }
+
+  Widget playButton(String text, String label, {String locale = 'en'}) =>
+      OutlinedButton.icon(
+        onPressed: busy ? null : () => playText(text, locale: locale),
+        icon: const Icon(Icons.play_circle_outline, size: 18),
+        label: Text(label),
+      );
+  Widget stopAudioButton() => OutlinedButton.icon(
+    onPressed: stopAudio,
+    icon: const Icon(Icons.stop_circle_outlined, size: 18),
+    label: const Text('Stop audio'),
+  );
+  List<Map<String, dynamic>> get demoCustomers =>
+      List<Map<String, dynamic>>.from(state['demo_customers'] ?? []);
 
   Widget onboarding() => SafeArea(
     child: Center(
@@ -1102,7 +1170,7 @@ class _KiranaAppState extends State<KiranaApp> {
     ),
   );
   Widget topbar(bool desktop) => Container(
-    height: 80,
+    height: 80 + MediaQuery.paddingOf(context).top,
     padding: EdgeInsets.symmetric(horizontal: desktop ? 30 : 18),
     decoration: const BoxDecoration(
       color: Colors.white,
@@ -1123,6 +1191,8 @@ class _KiranaAppState extends State<KiranaApp> {
               children: [
                 Text(
                   profile['name'] ?? 'Your shop',
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
                   style: const TextStyle(
                     fontSize: 14,
                     fontWeight: FontWeight.w800,
@@ -1142,6 +1212,7 @@ class _KiranaAppState extends State<KiranaApp> {
                         (profile['location']?.toString().isNotEmpty == true
                             ? profile['location']
                             : 'Your neighbourhood kirana'),
+                        maxLines: 1,
                         overflow: TextOverflow.ellipsis,
                         style: const TextStyle(fontSize: 10, color: muted),
                       ),
@@ -1183,6 +1254,12 @@ class _KiranaAppState extends State<KiranaApp> {
               icon: Icons.translate,
             ),
           ),
+          if (playingAudio)
+            IconButton(
+              tooltip: 'Stop audio',
+              onPressed: stopAudio,
+              icon: const Icon(Icons.stop_circle_outlined, color: green),
+            ),
           const SizedBox(width: 12),
           IconButton(
             tooltip: 'Shop settings',
@@ -1876,6 +1953,8 @@ class _KiranaAppState extends State<KiranaApp> {
                     spacing: 6,
                     runSpacing: 6,
                     children: [
+                      if ((c['demo_customer'] ?? '').toString().isNotEmpty)
+                        Tag('${c['demo_customer']} · fictional', color: muted),
                       if (linked.isNotEmpty)
                         Tag(
                           eventLabels[linked.first['kind']] ?? 'Conversation',
@@ -1938,6 +2017,8 @@ class _KiranaAppState extends State<KiranaApp> {
               c['transcript'].toString().toLowerCase().contains(
                 search.toLowerCase(),
               ) &&
+              (customerFilter.isEmpty ||
+                  c['demo_customer'] == customerFilter) &&
               (filter == 'all' ||
                   events.any(
                     (e) =>
@@ -1960,7 +2041,75 @@ class _KiranaAppState extends State<KiranaApp> {
             icon: const Icon(Icons.add_circle_outline),
           ),
         ),
-        const SizedBox(height: 24),
+        const SizedBox(height: 20),
+        if (demoCustomers.isNotEmpty) ...[
+          Panel(
+            color: mint,
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                const SectionHeading(
+                  'Meet the test customers',
+                  subtitle:
+                      'Fictional customers · numbers show their exchanges',
+                ),
+                const SizedBox(height: 8),
+                Text(
+                  'Shop owner: ${profile['owner'] ?? 'Suresh Sharma'}',
+                  style: const TextStyle(fontSize: 12, color: muted),
+                ),
+                const SizedBox(height: 12),
+                Wrap(
+                  spacing: 8,
+                  runSpacing: 8,
+                  children: [
+                    ChoiceChip(
+                      label: const Text('All customers'),
+                      selected: customerFilter.isEmpty,
+                      onSelected: (_) => setState(() {
+                        customerFilter = '';
+                      }),
+                    ),
+                    ...demoCustomers.map(
+                      (c) => ChoiceChip(
+                        label: Text('${c['name']} · ${c['interactions']}'),
+                        selected: customerFilter == c['name'],
+                        onSelected: (_) => setState(() {
+                          customerFilter = c['name'];
+                        }),
+                      ),
+                    ),
+                  ],
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(height: 16),
+        ],
+        if (voice.playbackSupported && visible.isNotEmpty) ...[
+          Wrap(
+            spacing: 10,
+            runSpacing: 10,
+            children: [
+              playButton(
+                visible.reversed
+                    .map(
+                      (c) =>
+                          '${c['demo_customer']?.toString().isNotEmpty == true ? 'Fictional customer ${c['demo_customer']}. ' : ''}${c['transcript']}',
+                    )
+                    .join('\n\n'),
+                'Play interactions',
+              ),
+              if (playingAudio) stopAudioButton(),
+            ],
+          ),
+          const SizedBox(height: 16),
+          const Text(
+            'Spoken text-to-speech playback, not original customer audio.',
+            style: TextStyle(fontSize: 10, color: muted),
+          ),
+          const SizedBox(height: 16),
+        ],
         TextField(
           onChanged: (s) => setState(() {
             search = s;
@@ -2130,15 +2279,13 @@ class _KiranaAppState extends State<KiranaApp> {
                   icon: const Icon(Icons.translate, size: 17),
                   label: Text('Read in ${languages[language]}'),
                 ),
-                if (voice.native)
-                  OutlinedButton.icon(
-                    onPressed: () => voice.speak(
-                      displaySummary,
-                      translatedSource == summary ? language : 'en',
-                    ),
-                    icon: const Icon(Icons.volume_up_outlined, size: 17),
-                    label: const Text('Listen to summary'),
+                if (voice.playbackSupported)
+                  playButton(
+                    displaySummary,
+                    'Listen to summary',
+                    locale: translatedSource == summary ? language : 'en',
                   ),
+                if (playingAudio) stopAudioButton(),
               ],
             ),
           ],
@@ -2238,63 +2385,79 @@ class _KiranaAppState extends State<KiranaApp> {
     ),
   );
 
-  Future<void> conversationDialog(Map<String, dynamic> c) async =>
-      showDialog<void>(
-        context: context,
-        builder: (ctx) => AlertDialog(
-          title: const Text('Behind the insight'),
-          content: SizedBox(
-            width: 560,
-            child: SingleChildScrollView(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  Tag(
-                    c['source'].toString().startsWith('sample')
-                        ? 'SAMPLE CONVERSATION'
-                        : c['source'].toString().contains('rules')
-                        ? 'BASIC RULES · PLEASE REVIEW'
-                        : 'AI EXTRACTION',
-                    color: muted,
-                  ),
-                  const SizedBox(height: 18),
-                  SelectableText(
-                    c['transcript'],
-                    style: const TextStyle(fontSize: 14, height: 1.9),
-                  ),
-                  const SizedBox(height: 20),
-                  const Divider(),
-                  const Text(
-                    'EXTRACTED OBSERVATIONS',
-                    style: TextStyle(
-                      fontSize: 10,
-                      letterSpacing: 1,
-                      color: muted,
-                    ),
-                  ),
-                  ...events
-                      .where((e) => e['conversation'] == c['id'])
-                      .map(eventTile),
-                  if (!events.any((e) => e['conversation'] == c['id']))
-                    const Padding(
-                      padding: EdgeInsets.only(top: 12),
-                      child: Text(
-                        'No supported product signals found. The transcript is preserved.',
-                      ),
-                    ),
-                ],
+  Future<void> conversationDialog(
+    Map<String, dynamic> c,
+  ) async => showDialog<void>(
+    context: context,
+    builder: (ctx) => AlertDialog(
+      title: const Text('Behind the insight'),
+      content: SizedBox(
+        width: 560,
+        child: SingleChildScrollView(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Tag(
+                c['source'].toString().startsWith('sample')
+                    ? 'SAMPLE CONVERSATION'
+                    : c['source'].toString().contains('rules')
+                    ? 'BASIC RULES · PLEASE REVIEW'
+                    : 'AI EXTRACTION',
+                color: muted,
               ),
-            ),
+              const SizedBox(height: 18),
+              SelectableText(
+                c['transcript'],
+                style: const TextStyle(fontSize: 14, height: 1.9),
+              ),
+              if (voice.playbackSupported) ...[
+                const SizedBox(height: 16),
+                Wrap(
+                  spacing: 8,
+                  runSpacing: 8,
+                  children: [
+                    playButton(
+                      '${c['demo_customer']?.toString().isNotEmpty == true ? 'Fictional customer ${c['demo_customer']}. ' : ''}${c['transcript']}',
+                      'Play interaction',
+                    ),
+                    stopAudioButton(),
+                  ],
+                ),
+                const SizedBox(height: 8),
+                const Text(
+                  'Text-to-speech playback of this transcript.',
+                  style: TextStyle(fontSize: 10, color: muted),
+                ),
+              ],
+              const SizedBox(height: 20),
+              const Divider(),
+              const Text(
+                'EXTRACTED OBSERVATIONS',
+                style: TextStyle(fontSize: 10, letterSpacing: 1, color: muted),
+              ),
+              ...events
+                  .where((e) => e['conversation'] == c['id'])
+                  .map(eventTile),
+              if (!events.any((e) => e['conversation'] == c['id']))
+                const Padding(
+                  padding: EdgeInsets.only(top: 12),
+                  child: Text(
+                    'No supported product signals found. The transcript is preserved.',
+                  ),
+                ),
+            ],
           ),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.pop(ctx),
-              child: const Text('Close'),
-            ),
-          ],
         ),
-      );
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.pop(ctx),
+          child: const Text('Close'),
+        ),
+      ],
+    ),
+  );
   Future<void> showProduct(Map<String, dynamic> p) async => showDialog<void>(
     context: context,
     builder: (ctx) => AlertDialog(
@@ -2679,6 +2842,7 @@ class _KiranaAppState extends State<KiranaApp> {
       listening = false;
       setupController.clear();
       page = 0;
+      customerFilter = '';
     });
     await refresh();
     if (profile.isNotEmpty && mounted) {

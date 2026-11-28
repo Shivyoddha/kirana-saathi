@@ -1,1 +1,10 @@
-{"private":true,"scripts":{"test":"node browser-smoke.cjs"},"devDependencies":{"playwright":"^1.56.1"}}
+{
+  "private": true,
+  "scripts": {
+    "test": "node browser-smoke.cjs",
+    "test:playback": "node browser-playback.cjs"
+  },
+  "devDependencies": {
+    "playwright": "^1.56.1"
+  }
+}

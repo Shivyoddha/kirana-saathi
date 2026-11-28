@@ -3,6 +3,8 @@ package com.kiranasaathi.app
 import android.Manifest
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.content.pm.ApplicationInfo
+import android.media.AudioAttributes
 import android.os.Build
 import android.speech.tts.TextToSpeech
 import io.flutter.embedding.android.FlutterActivity
@@ -40,12 +42,33 @@ class MainActivity : FlutterActivity(), TextToSpeech.OnInitListener {
                     }.start()
                 }
                 "status" -> result.success(mapOf("active" to ListeningService.active, "error" to ListeningService.lastError))
+                "launchOptions" -> result.success(
+                    if ((applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE) != 0)
+                        mapOf("server" to intent.getStringExtra("server"), "demo" to intent.getBooleanExtra("demo", false))
+                    else emptyMap<String, Any>()
+                )
+                "isSpeaking" -> result.success(tts?.isSpeaking == true)
+                "stopSpeaking" -> { tts?.stop(); result.success(true) }
                 "speak" -> {
                     if (!ttsReady) result.error("tts", "Speech playback is not ready on this device.", null)
                     else {
-                        tts?.language = Locale.forLanguageTag(call.argument<String>("language") ?: "en")
-                        tts?.speak(call.argument<String>("text") ?: "", TextToSpeech.QUEUE_FLUSH, null, "shop-summary")
-                        result.success(true)
+                        val language = Locale.forLanguageTag(call.argument<String>("language") ?: "en")
+                        val available = tts?.isLanguageAvailable(language) ?: TextToSpeech.LANG_NOT_SUPPORTED
+                        if (available < TextToSpeech.LANG_AVAILABLE) {
+                            result.error("tts_language", "Install a text-to-speech voice for this language in your phone settings.", null)
+                        } else {
+                            tts?.stop()
+                            tts?.language = language
+                            tts?.setAudioAttributes(AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_MEDIA).setContentType(AudioAttributes.CONTENT_TYPE_SPEECH).build())
+                            val text = call.argument<String>("text") ?: ""
+                            var failed = false
+                            for ((index, chunk) in text.chunked(3000).withIndex()) {
+                                val status = tts?.speak(chunk, if(index == 0) TextToSpeech.QUEUE_FLUSH else TextToSpeech.QUEUE_ADD, null, "shop-playback-$index")
+                                if(status == TextToSpeech.ERROR) failed = true
+                            }
+                            if(failed) result.error("tts_playback", "Speech playback failed. Check the phone's text-to-speech engine.", null)
+                            else result.success(true)
+                        }
                     }
                 }
                 else -> result.notImplemented()

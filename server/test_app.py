@@ -62,6 +62,19 @@ class AnalyticsTests(unittest.TestCase):
         self.assertEqual(second['stats']['sales'], 6)
         self.assertEqual(second['stats']['amount'], 570)
         self.assertEqual(second['stats']['stockouts'], 3)
+    def test_fictional_customers_group_sample_interactions_only(self):
+        app.seed(self.shop)
+        state = app.get_state(self.shop)
+        self.assertEqual(len(state['demo_customers']), 5)
+        self.assertEqual(sum(c['interactions'] for c in state['demo_customers']), 14)
+        self.assertTrue(all(c['fictional'] for c in state['demo_customers']))
+        self.assertEqual(next(c['interactions'] for c in state['demo_customers'] if c['name'] == 'Asha'), 4)
+        self.assertEqual(app.get_state(str(uuid.uuid4()))['demo_customers'], [])
+    def test_real_interactions_do_not_assign_customer_identities(self):
+        self.add('Bought milk for ₹60')
+        state = app.get_state(self.shop)
+        self.assertEqual(state['demo_customers'], [])
+        self.assertEqual(state['conversations'][0]['demo_customer'], '')
     def test_separate_shops_cannot_see_each_other(self):
         self.add('Bought milk for ₹60')
         other = app.get_state(str(uuid.uuid4()))

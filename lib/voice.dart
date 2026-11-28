@@ -6,6 +6,7 @@ import 'package:record/record.dart';
 import 'package:uuid/uuid.dart';
 
 import 'api.dart';
+import 'speech_output.dart';
 
 class ShopVoice {
   static const channel = MethodChannel('kirana/listening');
@@ -151,15 +152,37 @@ class ShopVoice {
     );
   }
 
+  bool get playbackSupported => native || kIsWeb;
+  Future<Map<String, dynamic>> launchOptions() async => native
+      ? Map<String, dynamic>.from(
+          await channel.invokeMethod('launchOptions') as Map,
+        )
+      : {};
+  Future<bool> isSpeaking() async => native
+      ? (await channel.invokeMethod<bool>('isSpeaking') ?? false)
+      : kIsWeb && webSpeaking;
+  Future<void> stopSpeaking() async {
+    if (native) {
+      await channel.invokeMethod('stopSpeaking');
+    } else if (kIsWeb) {
+      stopWebSpeech();
+    }
+  }
+
   Future<void> speak(String text, String language) async {
     if (native) {
       await channel.invokeMethod('speak', {'text': text, 'language': language});
+    } else if (kIsWeb) {
+      await speakWeb(text, language);
+    } else {
+      throw Exception('Speech playback is unavailable on this device.');
     }
   }
 
   void dispose() {
     timer?.cancel();
     subscription?.cancel();
+    stopSpeaking();
     recorder.dispose();
   }
 

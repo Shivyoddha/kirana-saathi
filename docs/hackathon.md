@@ -23,7 +23,7 @@ The supplied participant screenshot shows the submission closing **30 November 2
 2. Record and upload a **public or unlisted YouTube demo, at most three minutes**. Use `demo-script.md` as the storyboard; do not present sample data as a real pilot.
 3. Create the final **PDF pitch deck** covering problem, users, dependencies/risks and launch plan; use `pitch-outline.md` as its content.
 4. Optional: host the browser prototype at a public HTTPS link and keep it reachable during evaluation. Localhost is not a public submission URL.
-5. Test real voice input and screen-locked Android recording on a physical device with approved keys. No physical device or service keys were available during development.
+5. Test real voice input and screen-locked Android recording on a physical device with approved keys. Phone app launch and sample playback have been checked on a physical device; service keys are still unavailable.
 6. Check the participant dashboard's current rules and then submit. This build has not submitted anything.
 
 The dashboard encourages a few real users to finish the task unaided. No user testing, adoption, revenue impact or language accuracy has been fabricated. No numeric scoring weights were verified, and none are claimed here.

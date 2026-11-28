@@ -56,6 +56,9 @@ def init_db():
           quantity REAL, amount REAL, evidence TEXT NOT NULL, confidence TEXT NOT NULL,
           reviewed INTEGER NOT NULL DEFAULT 0, excluded INTEGER NOT NULL DEFAULT 0);
         ''')
+        columns = {row['name'] for row in c.execute('PRAGMA table_info(conversations)')}
+        if 'demo_customer' not in columns:
+            c.execute("ALTER TABLE conversations ADD COLUMN demo_customer TEXT NOT NULL DEFAULT ''")
 
 
 def now():
@@ -207,7 +210,7 @@ def clear_shop(shop):
         c.execute('DELETE FROM conversations WHERE shop=?', (shop,))
 
 
-def add_conversation(shop, text, source='typed', request_id=None, supplied=None, epoch=None):
+def add_conversation(shop, text, source='typed', request_id=None, supplied=None, epoch=None, demo_customer=''):
     epoch = get_epoch(shop) if epoch is None else epoch
     if epoch != get_epoch(shop):
         raise ValueError('This recording belongs to a deleted session. Nothing was added.')
@@ -245,7 +248,7 @@ def add_conversation(shop, text, source='typed', request_id=None, supplied=None,
         existing = c.execute('SELECT id FROM conversations WHERE shop=? AND dedupe=?', (shop, dedupe)).fetchone()
         if existing:
             return {'id': existing[0], 'duplicate': True}
-        c.execute('INSERT INTO conversations VALUES(?,?,?,?,?,?)', (cid, shop, now(), text, source + ':' + mode, dedupe))
+        c.execute('INSERT INTO conversations(id,shop,created,transcript,source,dedupe,demo_customer) VALUES(?,?,?,?,?,?,?)', (cid, shop, now(), text, source + ':' + mode, dedupe, demo_customer if supplied is not None else ''))
         for e in events:
             c.execute('INSERT INTO observations VALUES(?,?,?,?,?,?,?,?,?,?,0,0)',
                       (str(uuid.uuid4()), shop, cid, e['product'], e['category'], e['kind'], e['quantity'], e['amount'], e['evidence'], e['confidence']))
@@ -254,7 +257,7 @@ def add_conversation(shop, text, source='typed', request_id=None, supplied=None,
 
 def get_state(shop):
     with connect() as c:
-        convs = [dict(x) for x in c.execute('SELECT id,created,transcript,source FROM conversations WHERE shop=? ORDER BY created DESC', (shop,))]
+        convs = [dict(x) for x in c.execute('SELECT id,created,transcript,source,demo_customer FROM conversations WHERE shop=? ORDER BY created DESC', (shop,))]
         events = [dict(x) for x in c.execute('SELECT * FROM observations WHERE shop=? ORDER BY rowid DESC', (shop,))]
     active = [e for e in events if not e['excluded']]
     sales = [e for e in active if e['kind'] == 'sale']
@@ -270,7 +273,10 @@ def get_state(shop):
             categories[e['category']] += 1
     ranked = [dict(name=k, **v) for k, v in products.items()]
     ranked.sort(key=lambda p: (p['sale'], p['request'] + p['stockout']), reverse=True)
-    return dict(epoch=get_epoch(shop), profile=shop_profile(shop), conversations=convs, events=events, products=ranked,
+    demo_customers = []
+    for name in sorted({c['demo_customer'] for c in convs if c['demo_customer']}):
+        demo_customers.append(dict(name=name, interactions=sum(c['demo_customer'] == name for c in convs), fictional=True))
+    return dict(demo_customers=demo_customers, epoch=get_epoch(shop), profile=shop_profile(shop), conversations=convs, events=events, products=ranked,
                 categories=dict(categories), stats=dict(conversations=len(convs), sales=len(sales),
                 amount=sum(e['amount'] or 0 for e in sales), priced_sales=sum(e['amount'] is not None for e in sales),
                 stockouts=sum(e['kind'] == 'stockout' for e in active),
@@ -297,11 +303,18 @@ SAMPLES = [
 ]
 
 
+DEMO_CUSTOMERS = ['Asha', 'Asha', 'Ramesh', 'Meena', 'Karim', 'Pooja', 'Asha', 'Ramesh', 'Meena', 'Karim', 'Pooja', 'Asha', 'Ramesh', 'Meena']
+
+
 def seed(shop):
     with connect() as c:
-        c.execute('INSERT OR REPLACE INTO shops VALUES(?,?)', (shop, json.dumps(dict(name='Sharma General Store', owner='Sharma ji', location='Indore, Madhya Pradesh', description='Neighbourhood kirana selling dairy, staples, snacks and daily essentials.', products=['Amul milk', 'Aashirvaad atta', 'Parle-G', 'Maggi', 'Rice', 'Curd'], goals='Understand demand and avoid missed sales.'))))
+        c.execute('INSERT OR REPLACE INTO shops VALUES(?,?)', (shop, json.dumps(dict(name='Sharma General Store', owner='Suresh Sharma (fictional)', location='Indore, Madhya Pradesh', description='Neighbourhood kirana selling dairy, staples, snacks and daily essentials.', products=['Amul milk', 'Aashirvaad atta', 'Parle-G', 'Maggi', 'Rice', 'Curd'], goals='Understand demand and avoid missed sales.'))))
     for i, (text, product, cat, kind, qty, amount, evidence) in enumerate(SAMPLES):
-        add_conversation(shop, text, 'sample', f'sample-{i}', [dict(product=product, category=cat, kind=kind, quantity=qty, amount=amount, evidence=evidence, confidence='high')])
+        customer = DEMO_CUSTOMERS[i]
+        add_conversation(shop, text, 'sample', f'sample-{i}', [dict(product=product, category=cat, kind=kind, quantity=qty, amount=amount, evidence=evidence, confidence='high')], demo_customer=customer)
+        # Upgrade existing sample fixtures without duplicating or undoing owner corrections.
+        with connect() as c:
+            c.execute('UPDATE conversations SET demo_customer=? WHERE shop=? AND dedupe=?', (customer, shop, f'sample-{i}'))
 
 
 class Handler(SimpleHTTPRequestHandler):

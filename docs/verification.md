@@ -12,6 +12,8 @@ Completed on 29 November 2026. All data used for development tests was synthetic
 
 ## Not yet verified
 
-Approved Wispr and Gemini credentials were not available. Real vendor authentication, real multilingual speech quality, translated summaries and provider latency/cost remain unverified. No physical Android device was connected, so notification controls, microphone interruptions, background/screen-locked recording, battery drain and native text-to-speech require device testing. Short-form browser/OS dictation also depends on the actual device, engine, language and network.
+Approved Wispr and Gemini credentials were not available. Real vendor authentication, real multilingual speech quality, translated summaries and provider latency/cost remain unverified. A connected Android 14 phone was used to verify installation, USB backend connectivity, the fictional customer roster, interaction playlist playback, analytics summary playback and stopping audio. A header overflow at the device text size was fixed and visually checked. Notification controls, microphone interruptions, background/screen-locked recording and battery drain still require testing with live transcription access. Short-form browser/OS dictation also depends on the actual device, engine, language and network.
 
 No field pilot or user-adoption/financial-impact results are claimed. This is a working hackathon prototype, not a production accuracy or uptime guarantee.
+
+Browser playback tests use a speech-synthesis stub to assert spoken content and cancellation. Actual native speech playback status and stop controls were separately checked on the phone. Fictional customer fixtures have regression coverage and do not create customer identities for real interactions.
