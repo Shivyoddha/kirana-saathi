@@ -1,0 +1,11 @@
+.git
+.dart_tool
+.idea
+build
+data
+.env
+.env.*
+!.env.example
+android
+screenshots
+__pycache__
