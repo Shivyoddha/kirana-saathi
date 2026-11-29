@@ -8,13 +8,13 @@ Keep the final YouTube video under three minutes. Use a real device and live voi
 
 ## 0:20-0:55 - Voice setup
 
-Choose Hindi or a supported device language. Tap the microphone and say: “I run Sharma General Store in Indore. We sell milk, atta and snacks. I want to know what customers ask for when we don't have it.” Review and save the shop profile. Explain whether the recognizer is Wispr or device dictation.
+Choose Hindi or a supported device language. Tap the microphone and say: “I run Sharma General Store in Indore. We sell milk, atta and snacks. I want to know what customers ask for when we don't have it.” Review and save the shop profile. Explain that Gemini transcribes the recording.
 
 ## 0:55-1:25 - Capture a business exchange
 
-With configured Wispr access, inform participants, tap Start listening, and speak an exchange about curd being unavailable. Wait for a 20-second clip to process; then pause. Show the transcript and its unavailable-product observation. Do not claim background recording is demonstrated unless you actually lock the phone and verify capture.
+With a configured Gemini key, inform participants, tap Start listening, and speak an exchange about curd being unavailable. Wait for a 20-second clip to process; then pause. Show the transcript and its unavailable-product observation. Do not claim background recording is demonstrated unless you actually lock the phone and verify capture.
 
-Without API access, dictate the exchange using the short-form Dictate conversation button or Wispr Flow in the text field. Clearly explain that continuous Wispr recording needs approved API access. Show the same extraction/review flow.
+Without a Gemini key, paste or type the exchange. Both short dictation and continuous recording need GEMINI_API_KEY. Show the same extraction/review flow.
 
 ## 1:25-2:15 - The useful insight
 

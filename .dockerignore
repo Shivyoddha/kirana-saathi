@@ -1,5 +1,6 @@
 .git
 .dart_tool
+.build-tools
 .idea
 build
 data

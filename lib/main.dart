@@ -1,10 +1,10 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/services.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:uuid/uuid.dart';
-import 'package:speech_to_text/speech_to_text.dart';
 
 import 'api.dart';
 import 'theme.dart';
@@ -86,7 +86,7 @@ class KiranaApp extends StatefulWidget {
 class _KiranaAppState extends State<KiranaApp> {
   final prefs = SharedPreferencesAsync();
   final voice = ShopVoice();
-  final speech = SpeechToText();
+  final dictationVoice = ShopVoice();
   final setupController = TextEditingController();
   VoidCallback? dictationChanged;
   String translatedSummary = '';
@@ -96,6 +96,8 @@ class _KiranaAppState extends State<KiranaApp> {
   ShopApi? api;
   Map<String, dynamic> state = {};
   Map<String, dynamic> health = {};
+  bool get voiceAvailable =>
+      health['transcription'] == true || health['ai'] == true;
   bool ready = false, busy = false, sample = false, listening = false;
   int stage = 0, page = 0;
   String language = 'en', error = '', search = '', filter = 'all';
@@ -132,7 +134,12 @@ class _KiranaAppState extends State<KiranaApp> {
         ['http', 'https'].contains(Uri.tryParse(launchServer)?.scheme)) {
       await prefs.setString('server', launchServer);
     }
-    api = ShopApi(token, base: await prefs.getString('server'));
+    // The web app and its API are hosted together. Ignore stale phone-server
+    // preferences when opening a newly deployed browser release.
+    api = ShopApi(
+      token,
+      base: kIsWeb ? Uri.base.origin : await prefs.getString('server'),
+    );
     language = await prefs.getString('language') ?? 'en';
     sample = await prefs.getBool('sample') ?? false;
     try {
@@ -251,6 +258,29 @@ class _KiranaAppState extends State<KiranaApp> {
     });
   }
 
+  Future<bool> checkVoiceConnection() async {
+    try {
+      final latest = await api!.get('/api/health');
+      if (!mounted) return false;
+      setState(() {
+        health = latest;
+      });
+      if (!voiceAvailable) {
+        throw Exception(
+          'Gemini voice needs GEMINI_API_KEY on ${api!.base}. Add the key and recreate the server container.',
+        );
+      }
+      return true;
+    } catch (e) {
+      if (mounted) {
+        setState(() {
+          error = cleanError(e);
+        });
+      }
+      return false;
+    }
+  }
+
   Future<void> toggleListening() async {
     if (listening) {
       await perform(() async {
@@ -260,18 +290,14 @@ class _KiranaAppState extends State<KiranaApp> {
       });
       return;
     }
-    if (health['wispr'] != true) {
-      setState(() {
-        error = 'Live transcription needs a Wispr API key on the server. Explore the sample shop or add a conversation to try the analytics.';
-      });
-      return;
-    }
+    if (!await checkVoiceConnection()) return;
+    if (!mounted) return;
     final consent = await showDialog<bool>(
       context: context,
       builder: (ctx) => AlertDialog(
         title: Text(tr('Ready to listen?', 'सुनना शुरू करें?')),
-        content: const Text(
-          'Let people in your shop know that conversations are being recorded and analyzed. Pause for private conversations. Audio is sent to Wispr for transcription; the app does not retain raw audio after processing. Transcripts stay until you delete them. Android shows an ongoing recording notification.',
+        content: Text(
+          'Let people in your shop know that conversations are being recorded and analyzed. Pause for private conversations. Audio is sent to Gemini for transcription; the app does not retain raw audio after processing. Transcripts stay until you delete them. Android shows an ongoing recording notification.',
         ),
         actions: [
           TextButton(
@@ -313,7 +339,7 @@ class _KiranaAppState extends State<KiranaApp> {
     poll?.cancel();
     playbackPoll?.cancel();
     voice.dispose();
-    speech.cancel();
+    dictationVoice.dispose();
     setupController.dispose();
     super.dispose();
   }
@@ -537,7 +563,7 @@ class _KiranaAppState extends State<KiranaApp> {
             if (busy) const LinearProgressIndicator(),
             const SizedBox(height: 20),
             const Text(
-              'Built for Scaler × Wispr Flow · India Runs on Voice',
+              'Powered by Gemini · India Runs on Voice',
               style: TextStyle(color: muted, fontSize: 10, letterSpacing: .5),
             ),
           ],
@@ -634,8 +660,12 @@ class _KiranaAppState extends State<KiranaApp> {
           children: [
             Tag(languages[language] ?? 'English', icon: Icons.translate),
             const Spacer(),
-            if (health['wispr'] != true)
-              const Tag('Voice key not set', color: orange),
+            Tag(
+              voiceAvailable
+                  ? 'Gemini key configured'
+                  : 'Tap mic to check Gemini',
+              color: voiceAvailable ? green : orange,
+            ),
           ],
         ),
         const SizedBox(height: 20),
@@ -649,13 +679,13 @@ class _KiranaAppState extends State<KiranaApp> {
                   width: 78,
                   height: 78,
                   decoration: BoxDecoration(
-                    color: (voice.active || speech.isListening)
+                    color: (voice.active || dictationVoice.active)
                         ? orange
                         : green,
                     shape: BoxShape.circle,
                   ),
                   child: Icon(
-                    (voice.active || speech.isListening)
+                    (voice.active || dictationVoice.active)
                         ? Icons.stop_rounded
                         : Icons.mic_rounded,
                     size: 34,
@@ -665,8 +695,11 @@ class _KiranaAppState extends State<KiranaApp> {
               ),
               const SizedBox(height: 12),
               Text(
-                (voice.active || speech.isListening)
-                    ? tr('Tap to finish', 'पूरा करने के लिए दबाएँ')
+                (voice.active || dictationVoice.active)
+                    ? tr(
+                        'Recording · tap to transcribe',
+                        'रिकॉर्ड हो रहा है · पूरा करने के लिए दबाएँ',
+                      )
                     : tr(
                         'Tap and tell us your story',
                         'दबाएँ और अपनी दुकान के बारे में बोलें',
@@ -688,13 +721,12 @@ class _KiranaAppState extends State<KiranaApp> {
           maxLines: 4,
           decoration: const InputDecoration(
             labelText: 'Your shop story',
-            hintText:
-                'Speak above, use Wispr dictation in this field, or type here.',
+            hintText: 'Speak above with Gemini, or type your shop story here.',
           ),
         ),
         const SizedBox(height: 16),
         FilledButton.icon(
-          onPressed: busy || voice.active || speech.isListening
+          onPressed: busy || voice.active || dictationVoice.active
               ? null
               : () => perform(() async {
                   draft = await api!.post('/api/profile/parse', {
@@ -723,10 +755,7 @@ class _KiranaAppState extends State<KiranaApp> {
       });
       return;
     }
-    if (health['wispr'] != true) {
-      await deviceDictation(setupController);
-      return;
-    }
+    if (!await checkVoiceConnection()) return;
     await perform(() async {
       await voice.start(
         api!,
@@ -751,65 +780,37 @@ class _KiranaAppState extends State<KiranaApp> {
     setState(() {});
   }
 
-  Future<void> deviceDictation(TextEditingController controller) async {
+  Future<void> geminiDictation(TextEditingController controller) async {
     try {
-      if (speech.isListening) {
-        await speech.stop();
-        if (mounted) {
-          setState(() {});
+      if (dictationVoice.active) {
+        await dictationVoice.stop();
+      } else {
+        if (listening || voice.active) {
+          throw Exception(
+            'Pause shop listening before recording a separate conversation.',
+          );
         }
-        return;
-      }
-      final available = await speech.initialize(
-        onStatus: (_) {
-          if (mounted) {
-            setState(() {});
-          }
-          dictationChanged?.call();
-        },
-        onError: (e) {
-          if (mounted) {
-            setState(() {
-              error =
-                  'Device dictation: ${e.errorMsg}. You can use Wispr Flow in the text field instead.';
-            });
-          }
-          dictationChanged?.call();
-        },
-      );
-      if (!available) {
-        throw Exception(
-          'Device dictation is unavailable in this browser or phone. Use Wispr Flow to dictate into the text field.',
+        if (!await checkVoiceConnection()) return;
+        await dictationVoice.start(
+          api!,
+          language,
+          'setup',
+          (result) {
+            controller.text += '${result['text'] ?? ''} ';
+            if (mounted) {
+              setState(() {});
+            }
+            dictationChanged?.call();
+          },
+          (message) {
+            if (mounted) {
+              setState(() {
+                error = message;
+              });
+            }
+            dictationChanged?.call();
+          },
         );
-      }
-      final prefix = controller.text.trim();
-      final locales = await speech.locales();
-      final matching = locales
-          .where((l) => l.localeId.replaceAll('-', '_').startsWith(language))
-          .firstOrNull;
-      if (matching == null) {
-        throw Exception(
-          'This device does not offer dictation for ${languages[language]}. Use Wispr Flow or configure the Wispr API.',
-        );
-      }
-      await speech.listen(
-        onResult: (r) {
-          controller.text =
-              '${prefix.isEmpty ? '' : '$prefix '}${r.recognizedWords}';
-          if (mounted) {
-            setState(() {});
-          }
-          dictationChanged?.call();
-        },
-        listenOptions: SpeechListenOptions(
-          localeId: matching.localeId,
-          partialResults: true,
-          cancelOnError: true,
-          listenMode: ListenMode.dictation,
-        ),
-      );
-      if (mounted) {
-        setState(() {});
       }
     } catch (e) {
       if (mounted) {
@@ -818,6 +819,10 @@ class _KiranaAppState extends State<KiranaApp> {
         });
       }
     }
+    if (mounted) {
+      setState(() {});
+    }
+    dictationChanged?.call();
   }
 
   Future<void> reviewProfile() async {
@@ -1224,7 +1229,7 @@ class _KiranaAppState extends State<KiranaApp> {
           ),
           if (desktop)
             const Text(
-              'SCALER × WISPR FLOW',
+              'POWERED BY GEMINI',
               style: TextStyle(fontSize: 9, letterSpacing: 1.5, color: muted),
             ),
           const SizedBox(width: 20),
@@ -1235,7 +1240,7 @@ class _KiranaAppState extends State<KiranaApp> {
               if (listening) {
                 await voice.stop();
               }
-              await speech.stop();
+              if (dictationVoice.active) await dictationVoice.stop();
               await prefs.setString('language', s);
               translatedSummary = '';
               if (mounted) {
@@ -2600,29 +2605,31 @@ class _KiranaAppState extends State<KiranaApp> {
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 const Text(
-                  'Use Wispr Flow to dictate into this field, or paste an exchange. Keep the customer’s request and the owner’s reply together.',
+                  'Record with Gemini or paste an exchange. Audio is sent to Gemini for transcription. Keep the customer’s request and the owner’s reply together.',
                   style: TextStyle(fontSize: 12, color: muted),
                 ),
                 const SizedBox(height: 14),
                 OutlinedButton.icon(
-                  onPressed: () async {
-                    dictationChanged = () {
-                      if (ctx.mounted) {
-                        update(() {
-                          dictating = speech.isListening;
-                        });
-                      }
-                    };
-                    await deviceDictation(controller);
-                    if (ctx.mounted) {
-                      update(() {
-                        dictating = speech.isListening;
-                      });
-                    }
-                  },
+                  onPressed: listening
+                      ? null
+                      : () async {
+                          dictationChanged = () {
+                            if (ctx.mounted) {
+                              update(() {
+                                dictating = dictationVoice.active;
+                              });
+                            }
+                          };
+                          await geminiDictation(controller);
+                          if (ctx.mounted) {
+                            update(() {
+                              dictating = dictationVoice.active;
+                            });
+                          }
+                        },
                   icon: Icon(dictating ? Icons.stop : Icons.mic_none, size: 17),
                   label: Text(
-                    dictating ? 'Finish dictating' : 'Dictate conversation',
+                    dictating ? 'Finish dictating' : 'Record with Gemini',
                   ),
                 ),
                 const SizedBox(height: 14),
@@ -2637,7 +2644,7 @@ class _KiranaAppState extends State<KiranaApp> {
                 const SizedBox(height: 14),
                 Text(
                   health['ai'] == true
-                      ? 'Multilingual AI extraction is connected.'
+                      ? 'Gemini key configured. Transcription needs a successful Gemini response.'
                       : 'No AI key: basic English/Hindi product rules only. Unknown products remain in the transcript for review.',
                   style: const TextStyle(fontSize: 10, color: muted),
                 ),
@@ -2650,30 +2657,44 @@ class _KiranaAppState extends State<KiranaApp> {
               child: const Text('Cancel'),
             ),
             FilledButton(
-              onPressed: () {
-                if (controller.text.trim().isEmpty) {
-                  update(() {
-                    validation = 'Please add a conversation';
-                  });
-                } else {
-                  Navigator.pop(ctx, true);
-                }
-              },
+              onPressed: dictating
+                  ? null
+                  : () {
+                      if (controller.text.trim().isEmpty) {
+                        update(() {
+                          validation = 'Please add a conversation';
+                        });
+                      } else {
+                        Navigator.pop(ctx, true);
+                      }
+                    },
               child: const Text('Find insights'),
             ),
           ],
         ),
       ),
     );
-    await speech.stop();
+    if (dictationVoice.active) await dictationVoice.stop();
     dictationChanged = null;
     if (submitted == true) {
       await perform(() async {
-        await api!.post('/api/conversation', {
+        final result = await api!.post('/api/conversation', {
           'text': controller.text,
           'request_id': const Uuid().v4(),
         });
         await refresh();
+        if (mounted) {
+          final count = result['events'] as int? ?? 0;
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(
+              content: Text(
+                count == 0
+                    ? 'Conversation saved. No supported product signals found. Review it in Conversations.'
+                    : 'Conversation saved with $count product signals using ${result['analysis'] == 'gemini' ? 'Gemini' : 'basic rules'}.',
+              ),
+            ),
+          );
+        }
       });
     }
     controller.dispose();
@@ -2733,25 +2754,13 @@ class _KiranaAppState extends State<KiranaApp> {
             const SizedBox(height: 18),
             ListTile(
               contentPadding: EdgeInsets.zero,
-              leading: const Icon(Icons.graphic_eq, color: green),
-              title: const Text(
-                'Wispr Flow transcription',
-                style: TextStyle(fontSize: 13),
-              ),
-              trailing: Tag(
-                health['wispr'] == true ? 'Connected' : 'Key not set',
-                color: health['wispr'] == true ? green : orange,
-              ),
-            ),
-            ListTile(
-              contentPadding: EdgeInsets.zero,
               leading: const Icon(Icons.auto_awesome_outlined, color: green),
               title: const Text(
-                'Gemini multilingual analysis',
+                'Gemini transcription & multilingual analysis',
                 style: TextStyle(fontSize: 13),
               ),
               trailing: Tag(
-                health['ai'] == true ? 'Connected' : 'Basic rules only',
+                health['ai'] == true ? 'Key configured' : 'Basic rules only',
                 color: health['ai'] == true ? green : orange,
               ),
             ),
@@ -2767,7 +2776,7 @@ class _KiranaAppState extends State<KiranaApp> {
               onTap: connectionDialog,
             ),
             const Text(
-              'API keys belong on the server, never in the app. Wispr requires approved developer access. Your shop access token stays on this device; keep browser/device data to retain access.',
+              'Your Gemini API key belongs on the server, never in the app. Your shop access token stays on this device; keep browser/device data to retain access.',
               style: TextStyle(fontSize: 11, color: muted),
             ),
           ],

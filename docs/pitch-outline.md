@@ -18,7 +18,7 @@ The sample demonstrates three unavailable-curd exchanges as a reason to consider
 
 ## 4. Dependencies and risks
 
-Flutter shares Android/browser UI. Android's microphone foreground service handles background capture. A Python/SQLite service hosts the browser release and stores shop records. Wispr's official API requires approved access and handles transcription. Gemini performs stateless structured multilingual extraction when configured. Device dictation, conservative rules and labelled samples keep the prototype inspectable without keys.
+Flutter shares Android/browser UI. Android's microphone foreground service handles background capture. A Python/SQLite service hosts the browser release and stores shop records. Gemini handles audio transcription and stateless structured multilingual extraction when configured. Conservative text rules and labelled samples keep the prototype inspectable without keys.
 
 Main risks: noisy overlapping voices, mixed-language recognition, edited transcripts losing details, interactions split across audio windows, customer comfort, phone battery, network availability and API cost. Reviewable evidence, owner correction, explicit recording controls and minimal raw-audio retention reduce some risks; they do not establish accuracy. A physical-device and real-shop pilot remains necessary.
 

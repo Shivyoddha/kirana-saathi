@@ -1,6 +1,6 @@
 # Local phone test
 
-This scenario uses **fictional people and scripted conversations**, not recorded customer audio. Playback reads the text with the phone/browser text-to-speech engine. Wispr/Gemini keys are not required for this sample scenario.
+This scenario uses **fictional people and scripted conversations**, not recorded customer audio. Playback reads the text with the phone/browser text-to-speech engine. Gemini keys are not required for this sample scenario.
 
 ## Test shop
 

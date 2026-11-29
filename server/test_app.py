@@ -12,12 +12,27 @@ import uuid
 import wave
 from server import app
 
+class ProviderTests(unittest.TestCase):
+    def test_transient_unavailability_is_retried(self):
+        unavailable = urllib.error.HTTPError('https://example.test', 503, 'Unavailable', {}, io.BytesIO())
+        with patch.object(app.urllib.request, 'urlopen', side_effect=[unavailable, io.StringIO('{"text":"hello"}')]) as send, patch.object(app.time, 'sleep'):
+            self.assertEqual(app.post_json('https://example.test', {}, {}), {'text': 'hello'})
+        self.assertEqual(send.call_count, 2)
+
+    def test_persistent_unavailability_has_actionable_error(self):
+        errors = [urllib.error.HTTPError('https://example.test', 503, 'Unavailable', {}, io.BytesIO()) for _ in range(3)]
+        with patch.object(app.urllib.request, 'urlopen', side_effect=errors) as send, patch.object(app.time, 'sleep'):
+            with self.assertRaisesRegex(ValueError, 'temporarily unavailable'):
+                app.post_json('https://example.test', {}, {})
+        self.assertEqual(send.call_count, 3)
+
+
 class AnalyticsTests(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
         self.old = app.DB
         app.DB = Path(self.tmp.name) / 'test.db'
-        self.env = patch.dict(os.environ, {'GEMINI_API_KEY': '', 'WISPR_API_KEY': ''})
+        self.env = patch.dict(os.environ, {'GEMINI_API_KEY': ''})
         self.env.start()
         app.init_db()
         self.shop = str(uuid.uuid4())
@@ -113,6 +128,18 @@ class ApiTests(AnalyticsTests):
         body = json.dumps(data).encode() if data is not None else None
         headers = {'X-Shop-Token': token or self.shop, 'Content-Type': 'application/json'}
         with urllib.request.urlopen(urllib.request.Request(self.base + path, body, headers)) as r: return json.load(r)
+    def test_browser_assets_revalidate_after_deployment(self):
+        web = Path(self.tmp.name) / 'web'
+        web.mkdir()
+        (web / 'index.html').write_text('<title>Gemini shop</title>')
+        (web / 'main.dart.js').write_text('new app bundle')
+        with patch.object(app, 'WEB', web):
+            for path in ['/', '/main.dart.js']:
+                with urllib.request.urlopen(self.base + path) as response:
+                    self.assertEqual(response.status, 200)
+                    self.assertEqual(response.headers['Cache-Control'], 'no-cache')
+            with urllib.request.urlopen(self.base + '/api/health') as response:
+                self.assertEqual(response.headers['Cache-Control'], 'no-store')
     def test_correction_and_exclusion_update_totals(self):
         self.req('/api/conversation', {'text': 'Bought milk for ₹60'})
         event = self.req('/api/state')['events'][0]
@@ -135,7 +162,7 @@ class ApiTests(AnalyticsTests):
         self.assertEqual(cleared['conversations'], [])
         self.assertEqual(cleared['profile']['name'], 'My shop')
     def test_no_keys_health_and_audio_failure(self):
-        self.assertEqual(self.req('/api/health'), {'ok': True, 'wispr': False, 'ai': False})
+        self.assertEqual(self.req('/api/health'), {'ok': True, 'transcription': False, 'ai': False})
         with self.assertRaises(urllib.error.HTTPError) as caught:
             self.req('/api/audio', {'audio': 'not real'})
         self.assertEqual(caught.exception.code, 503)
@@ -152,5 +179,56 @@ class ApiTests(AnalyticsTests):
         with self.assertRaises(urllib.error.HTTPError) as caught:
             urllib.request.urlopen(self.base + '/api/state')
         self.assertEqual(caught.exception.code, 400)
+
+    def audio_request(self, kind='shop', request_id='audio-1'):
+        audio = io.BytesIO()
+        with wave.open(audio, 'wb') as wav:
+            wav.setnchannels(1); wav.setsampwidth(2); wav.setframerate(16000)
+            wav.writeframes(b'\x00\x00' * 1600)
+        request = urllib.request.Request(self.base + '/api/audio', audio.getvalue(), {
+            'X-Shop-Token': self.shop, 'Content-Type': 'audio/wav',
+            'X-Recording-Kind': kind,
+            'X-Request-Id': request_id, 'X-Language': 'hi'})
+        with urllib.request.urlopen(request) as response:
+            return json.load(response)
+
+    def test_gemini_audio_to_insights_and_retry(self):
+        text = 'Customer bought milk for ₹60.'
+        event = dict(product='Milk', category='Dairy', kind='sale', quantity=None,
+                     amount=60, evidence=text, confidence='high')
+        def provider(url, data, headers):
+            self.assertEqual(headers['x-goog-api-key'], 'test')
+            self.assertFalse(data['store'])
+            if isinstance(data['input'], list):
+                self.assertEqual(data['input'][1]['mime_type'], 'audio/wav')
+                return {'output_text': json.dumps({'text': text})}
+            return {'steps': [{'type': 'model_output', 'content': [
+                {'type': 'text', 'text': json.dumps({'events': [event]})}]}]}
+        with patch.dict(os.environ, {'GEMINI_API_KEY': 'test'}), patch.object(app, 'post_json', side_effect=provider):
+            self.assertEqual(self.audio_request()['events'], 1)
+            self.assertTrue(self.audio_request()['duplicate'])
+        state = self.req('/api/state')
+        self.assertEqual(state['stats']['amount'], 60)
+        self.assertEqual(state['stats']['sales'], 1)
+        self.assertEqual(state['conversations'][0]['source'], 'gemini:gemini')
+
+    def test_gemini_setup_and_silence_do_not_create_insights(self):
+        with patch.dict(os.environ, {'GEMINI_API_KEY': 'test'}), patch.object(app, 'gemini', return_value={'text': 'My shop'}):
+            self.assertEqual(self.audio_request(kind='setup')['text'], 'My shop')
+        with patch.dict(os.environ, {'GEMINI_API_KEY': 'test'}), patch.object(app, 'gemini', return_value={'text': ''}):
+            self.assertEqual(self.audio_request()['events'], 0)
+        self.assertEqual(self.req('/api/state')['conversations'], [])
+
+    def test_gemini_audio_requires_key(self):
+        with self.assertRaises(urllib.error.HTTPError) as caught:
+            self.audio_request()
+        self.assertEqual(caught.exception.code, 503)
+
+    def test_gemini_audio_failure_does_not_save_a_conversation(self):
+        with patch.dict(os.environ, {'GEMINI_API_KEY': 'test'}), patch.object(app, 'gemini', side_effect=ValueError('Provider unavailable')):
+            with self.assertRaises(urllib.error.HTTPError) as caught:
+                self.audio_request()
+        self.assertEqual(caught.exception.code, 400)
+        self.assertEqual(self.req('/api/state')['conversations'], [])
 
 if __name__ == '__main__': unittest.main()

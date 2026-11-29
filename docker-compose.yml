@@ -4,9 +4,9 @@ services:
     ports:
       - "${HOST_PORT:-8080}:8080"
     environment:
-      WISPR_API_KEY: ${WISPR_API_KEY:-}
       GEMINI_API_KEY: ${GEMINI_API_KEY:-}
-      GEMINI_MODEL: ${GEMINI_MODEL:-gemini-3.8-flash}
+      GEMINI_MODEL: ${GEMINI_MODEL:-gemini-3.5-flash-lite}
+      GEMINI_TRANSCRIPTION_MODEL: ${GEMINI_TRANSCRIPTION_MODEL:-}
     volumes:
       - shop-data:/app/data
     restart: unless-stopped

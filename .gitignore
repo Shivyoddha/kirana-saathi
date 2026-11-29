@@ -55,3 +55,6 @@ data/
 __pycache__/
 *.pyc
 qa/node_modules/
+
+# Local build tooling
+.build-tools/

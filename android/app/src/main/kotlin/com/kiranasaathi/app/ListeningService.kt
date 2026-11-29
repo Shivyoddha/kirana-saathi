@@ -115,7 +115,7 @@ class ListeningService : Service() {
             for (attempt in 0..2) {
                 try {
                     val connection = URL("${base.trimEnd('/')}/api/audio").openConnection() as HttpURLConnection
-                    connection.connectTimeout = 15000; connection.readTimeout = 75000
+                    connection.connectTimeout = 15000; connection.readTimeout = 150000
                     connection.requestMethod = "POST"; connection.doOutput = true
                     connection.setRequestProperty("Content-Type", "audio/wav")
                     connection.setRequestProperty("X-Shop-Token", token)

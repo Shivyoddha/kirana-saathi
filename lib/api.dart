@@ -66,6 +66,6 @@ class ShopApi {
           },
           body: wav,
         )
-        .timeout(const Duration(seconds: 90)),
+        .timeout(const Duration(seconds: 150)),
   );
 }

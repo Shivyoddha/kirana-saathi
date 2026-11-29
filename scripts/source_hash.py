@@ -5,5 +5,9 @@ root = Path(__file__).resolve().parent.parent
 paths = [*root.glob('lib/**/*.dart'), *root.glob('web/**/*'), *root.glob('assets/**/*'), root/'pubspec.yaml', root/'pubspec.lock']
 h = hashlib.sha256()
 for p in sorted(p for p in paths if p.is_file()):
-    h.update(str(p.relative_to(root)).encode()); h.update(p.read_bytes())
+    # Match Git's source content across Windows and Linux checkouts.
+    content = p.read_bytes()
+    if p.suffix in {'.dart', '.html', '.svg', '.json', '.yaml', '.lock', '.js', '.css'}:
+        content = content.replace(b'\r\n', b'\n')
+    h.update(p.relative_to(root).as_posix().encode()); h.update(content)
 print(h.hexdigest())

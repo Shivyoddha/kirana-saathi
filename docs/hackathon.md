@@ -13,8 +13,8 @@ The supplied participant screenshot shows the submission closing **30 November 2
 - `.env.example` documents optional server keys with empty placeholders.
 - Flutter Android client plus the same Flutter app in a browser for evaluation.
 - Main flow: language, voice story, reviewed profile, listening, evidence-backed insights.
-- No-key short dictation where device speech recognition is supported; Wispr Flow can also dictate into text fields.
-- Conservative no-key analysis and labelled samples; real multilingual extraction requires Gemini and continuous transcription requires approved Wispr API access.
+- Gemini transcription for shop setup, short conversations and continuous recording; typed conversations work without keys.
+- Conservative no-key analysis and labelled samples; real multilingual extraction and voice transcription require GEMINI_API_KEY.
 - Original application and native/background code, analytics and meaningful tests.
 
 ## Still required from the team before submitting
