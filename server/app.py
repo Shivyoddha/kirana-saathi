@@ -410,7 +410,9 @@ class Handler(SimpleHTTPRequestHandler):
                 language = str(data.get('language', 'en'))
                 if not re.fullmatch(r'[a-z]{2}', language):
                     raise ValueError('Invalid language code.')
-                text = str(data.get('text', ''))[:12000]
+                text = str(data.get('text', '')).strip()
+                if not text or len(text) > 100000:
+                    raise ValueError('Provide a report between 1 and 100,000 characters.')
                 if language == 'en':
                     return self.respond(200, {'text': text})
                 result = gemini(f'Translate this shop summary into language ISO code {language}. '

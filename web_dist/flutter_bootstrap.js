@@ -42,7 +42,7 @@ _flutter.buildConfig = {"engineRevision":"4d35714800b9266b6693a58e1225ecd7e9e45e
 
 
 // A release-specific entrypoint URL bypasses older cached application code.
-const kiranaRelease = '1e2c3512435da8d6';
+const kiranaRelease = '35e71724bdd959d9';
 for (const build of _flutter.buildConfig.builds) {
   if (build.mainJsPath) {
     build.mainJsPath += `?v=${kiranaRelease}`;

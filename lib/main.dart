@@ -7,6 +7,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'package:uuid/uuid.dart';
 
 import 'api.dart';
+import 'insights_report.dart';
 import 'theme.dart';
 import 'voice.dart';
 
@@ -91,8 +92,30 @@ class _KiranaAppState extends State<KiranaApp> {
   VoidCallback? dictationChanged;
   String translatedSummary = '';
   String translatedSource = '';
-  String get displaySummary =>
-      translatedSource == summary ? translatedSummary : summary;
+  String translatedLanguage = '';
+  ReportTimeline reportTimeline = ReportTimeline.daily;
+  bool reportAllDates = true;
+  DateTime reportAnchor = calendarDay(DateTime.now());
+  DateTime reportStart = calendarDay(DateTime.now());
+  DateTime reportEnd = calendarDay(DateTime.now());
+  InsightsReport get insightsReport {
+    final dates = reportAllDates
+        ? recordedReportDates(conversations, fallback: reportAnchor)
+        : (start: reportStart, end: reportEnd);
+    return InsightsReport(
+      conversations: conversations,
+      observations: events,
+      start: dates.start,
+      end: dates.end,
+      timeline: reportTimeline,
+    );
+  }
+
+  bool get summaryTranslated =>
+      translatedSource == summary &&
+      translatedLanguage == language &&
+      translatedSummary.isNotEmpty;
+  String get displaySummary => summaryTranslated ? translatedSummary : summary;
   ShopApi? api;
   Map<String, dynamic> state = {};
   Map<String, dynamic> health = {};
@@ -236,18 +259,29 @@ class _KiranaAppState extends State<KiranaApp> {
   }
 
   Future<void> openSample() async => perform(() async {
+    await voice.stop();
+    await stopAudio();
+    listening = false;
+    final savedToken = sample
+        ? api!.token
+        : await prefs.getString('sample_token');
+    final token = savedToken ?? const Uuid().v4();
+    final target = ShopApi(token, base: api!.base);
+    // Seed only on the first visit. Returning must preserve even an empty demo.
+    final nextState = savedToken == null
+        ? await target.post('/api/demo', {})
+        : await target.get('/api/state');
     if (!sample) {
-      await voice.stop();
       await prefs.setString('real_token', api!.token);
-      final token = await prefs.getString('sample_token') ?? const Uuid().v4();
-      await prefs.setString('sample_token', token);
-      await prefs.setString('shop_token', token);
-      api = ShopApi(token, base: api!.base);
     }
-    state = await api!.post('/api/demo', {});
+    await prefs.setString('sample_token', token);
+    await prefs.setString('shop_token', token);
+    api = target;
+    state = nextState;
     sample = true;
     stage = 2;
-    listening = false;
+    page = 0;
+    customerFilter = '';
     await prefs.setBool('sample', true);
     await prefs.setString('language', language);
   });
@@ -421,26 +455,20 @@ class _KiranaAppState extends State<KiranaApp> {
           ),
         );
 
-  Future<void> playText(String text, {String locale = 'en'}) async {
-    await perform(() async {
-      await voice.speak(text, locale);
-      playingAudio = true;
-      playbackPoll?.cancel();
-      var ticks = 0;
-      playbackPoll = Timer.periodic(const Duration(milliseconds: 700), (
-        timer,
-      ) async {
-        ticks++;
-        try {
-          if (ticks > 2 && !await voice.isSpeaking()) {
-            timer.cancel();
-            if (mounted) {
-              setState(() {
-                playingAudio = false;
-              });
-            }
-          }
-        } catch (_) {
+  Future<void> playText(String text, {String locale = 'en'}) =>
+      perform(() => startPlayback(text, locale));
+
+  Future<void> startPlayback(String text, String locale) async {
+    await voice.speak(text, locale);
+    playingAudio = true;
+    playbackPoll?.cancel();
+    var ticks = 0;
+    playbackPoll = Timer.periodic(const Duration(milliseconds: 700), (
+      timer,
+    ) async {
+      ticks++;
+      try {
+        if (ticks > 2 && !await voice.isSpeaking()) {
           timer.cancel();
           if (mounted) {
             setState(() {
@@ -448,7 +476,14 @@ class _KiranaAppState extends State<KiranaApp> {
             });
           }
         }
-      });
+      } catch (_) {
+        timer.cancel();
+        if (mounted) {
+          setState(() {
+            playingAudio = false;
+          });
+        }
+      }
     });
   }
 
@@ -958,36 +993,43 @@ class _KiranaAppState extends State<KiranaApp> {
                               padding: EdgeInsets.only(bottom: 12),
                               child: LinearProgressIndicator(minHeight: 2),
                             ),
-                          if (sample)
-                            Padding(
-                              padding: const EdgeInsets.only(bottom: 18),
-                              child: Row(
-                                children: [
-                                  const Tag(
-                                    'SAMPLE SHOP',
-                                    color: orange,
-                                    icon: Icons.science_outlined,
-                                  ),
-                                  const SizedBox(width: 10),
-                                  const Expanded(
-                                    child: Text(
-                                      'Illustrative conversations · No real sales data',
-                                      style: TextStyle(
-                                        fontSize: 10,
-                                        color: muted,
-                                      ),
+                          Padding(
+                            padding: const EdgeInsets.only(bottom: 18),
+                            child: Row(
+                              children: [
+                                Tag(
+                                  sample ? 'SAMPLE SHOP' : 'YOUR SHOP',
+                                  color: sample ? orange : green,
+                                  icon: sample
+                                      ? Icons.science_outlined
+                                      : Icons.storefront_outlined,
+                                ),
+                                const SizedBox(width: 10),
+                                Expanded(
+                                  child: Text(
+                                    sample
+                                        ? 'Illustrative conversations · No real sales data'
+                                        : 'Your shop and demo data stay separate',
+                                    style: const TextStyle(
+                                      fontSize: 10,
+                                      color: muted,
                                     ),
                                   ),
-                                  TextButton(
-                                    onPressed: busy ? null : startOwnShop,
-                                    child: const Text(
-                                      'Set up yours',
-                                      style: TextStyle(fontSize: 11),
-                                    ),
+                                ),
+                                TextButton(
+                                  onPressed: busy
+                                      ? null
+                                      : sample
+                                      ? startOwnShop
+                                      : openSample,
+                                  child: Text(
+                                    sample ? 'Your shop' : 'Demo shop',
+                                    style: const TextStyle(fontSize: 11),
                                   ),
-                                ],
-                              ),
+                                ),
+                              ],
                             ),
+                          ),
                           switch (page) {
                             0 => overview(),
                             1 => conversationPage(),
@@ -1241,6 +1283,7 @@ class _KiranaAppState extends State<KiranaApp> {
                 await voice.stop();
               }
               if (dictationVoice.active) await dictationVoice.stop();
+              await stopAudio();
               await prefs.setString('language', s);
               translatedSummary = '';
               if (mounted) {
@@ -1704,58 +1747,65 @@ class _KiranaAppState extends State<KiranaApp> {
       products.where((p) => (p['stockout'] as num) > 0).toList()..sort(
         (a, b) => (b['stockout'] as num).compareTo(a['stockout'] as num),
       );
-  Widget opportunityPanel() => Panel(
-    color: const Color(0xFFFCF4E7),
-    child: Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        const Row(
-          children: [
-            Icon(Icons.lightbulb_outline, size: 19, color: Color(0xFFAB773D)),
-            SizedBox(width: 8),
+  Widget opportunityPanel({List<Map<String, dynamic>>? source}) {
+    final opportunities = source == null
+        ? this.opportunities
+        : (source.where((p) => (p['stockout'] as num) > 0).toList()..sort(
+            (a, b) => (b['stockout'] as num).compareTo(a['stockout'] as num),
+          ));
+    return Panel(
+      color: const Color(0xFFFCF4E7),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          const Row(
+            children: [
+              Icon(Icons.lightbulb_outline, size: 19, color: Color(0xFFAB773D)),
+              SizedBox(width: 8),
+              Text(
+                'A little opportunity',
+                style: TextStyle(fontSize: 14, fontWeight: FontWeight.w800),
+              ),
+            ],
+          ),
+          const SizedBox(height: 16),
+          if (opportunities.isEmpty)
+            const Text(
+              'When customers ask for unavailable products, we’ll help you spot the demand.',
+              style: TextStyle(fontSize: 12, color: muted),
+            )
+          else ...[
             Text(
-              'A little opportunity',
-              style: TextStyle(fontSize: 14, fontWeight: FontWeight.w800),
+              'Customers are looking for ${opportunities.first['name'].toString().toLowerCase()}.',
+              style: const TextStyle(
+                fontSize: 20,
+                fontWeight: FontWeight.w800,
+                height: 1.4,
+                letterSpacing: -.5,
+              ),
+            ),
+            const SizedBox(height: 10),
+            Text(
+              '${opportunities.first['stockout']} conversations mention it being unavailable. Consider a small restock and watch demand.',
+              style: const TextStyle(fontSize: 11, color: Color(0xFF8B775C)),
+            ),
+            const SizedBox(height: 18),
+            OutlinedButton.icon(
+              style: OutlinedButton.styleFrom(
+                side: const BorderSide(color: Color(0xFFE3D5BE)),
+              ),
+              onPressed: () => showProduct(opportunities.first),
+              icon: const Icon(Icons.arrow_forward, size: 14),
+              label: const Text(
+                'See the conversations',
+                style: TextStyle(fontSize: 10),
+              ),
             ),
           ],
-        ),
-        const SizedBox(height: 16),
-        if (opportunities.isEmpty)
-          const Text(
-            'When customers ask for unavailable products, we’ll help you spot the demand.',
-            style: TextStyle(fontSize: 12, color: muted),
-          )
-        else ...[
-          Text(
-            'Customers are looking for ${opportunities.first['name'].toString().toLowerCase()}.',
-            style: const TextStyle(
-              fontSize: 20,
-              fontWeight: FontWeight.w800,
-              height: 1.4,
-              letterSpacing: -.5,
-            ),
-          ),
-          const SizedBox(height: 10),
-          Text(
-            '${opportunities.first['stockout']} conversations mention it being unavailable. Consider a small restock and watch demand.',
-            style: const TextStyle(fontSize: 11, color: Color(0xFF8B775C)),
-          ),
-          const SizedBox(height: 18),
-          OutlinedButton.icon(
-            style: OutlinedButton.styleFrom(
-              side: const BorderSide(color: Color(0xFFE3D5BE)),
-            ),
-            onPressed: () => showProduct(opportunities.first),
-            icon: const Icon(Icons.arrow_forward, size: 14),
-            label: const Text(
-              'See the conversations',
-              style: TextStyle(fontSize: 10),
-            ),
-          ),
         ],
-      ],
-    ),
-  );
+      ),
+    );
+  }
 
   Widget categoryPanel() {
     final categories = Map<String, dynamic>.from(state['categories'] ?? {});
@@ -2218,153 +2268,278 @@ class _KiranaAppState extends State<KiranaApp> {
     ],
   );
 
-  String get summary {
-    final top = products.where((p) => p['sale'] > 0).firstOrNull;
-    return '${sample ? '[SAMPLE DATA]\n' : ''}${profile['name'] ?? 'Your shop'} — conversation summary\n'
-        '${stats['conversations'] ?? 0} conversations; ${stats['sales'] ?? 0} purchase signals.\n'
-        'Explicitly mentioned purchase amounts: ₹${money(stats['amount'] ?? 0)} across ${stats['priced_sales'] ?? 0} signals. Not total revenue.\n'
-        '${top == null ? 'No purchase trend yet.' : '${top['name']} leads with ${top['sale']} purchase conversations.'}\n'
-        '${opportunities.isEmpty ? 'No unavailable-product requests captured.' : '${opportunities.first['name']}: ${opportunities.first['stockout']} unavailable-product conversations. Consider a small restock.'}\n'
-        '${stats['praise'] ?? 0} appreciations; ${stats['review'] ?? 0} observations await owner review.\n'
-        'Signals come from recorded conversations and may be incomplete. Review supporting evidence.';
+  String get summary => insightsReport.summary(profile['name'] ?? 'Your shop');
+
+  Future<void> readReport({bool listen = false}) => perform(() async {
+    await stopAudio();
+    final source = summary;
+    final locale = language;
+    final target = api;
+    String translated = source;
+    if (locale != 'en') {
+      if (summaryTranslated) {
+        translated = translatedSummary;
+      } else {
+        final result = await target!.post('/api/summary', {
+          'text': source,
+          'language': locale,
+        });
+        if (result['text'] is! String ||
+            (result['text'] as String).trim().isEmpty) {
+          throw Exception('The translated report was empty. Please retry.');
+        }
+        translated = result['text'];
+      }
+    }
+    if (!mounted ||
+        !identical(api, target) ||
+        language != locale ||
+        summary != source) {
+      return;
+    }
+    setState(() {
+      translatedSummary = translated;
+      translatedSource = source;
+      translatedLanguage = locale;
+    });
+    if (listen) await startPlayback(translated, locale);
+  });
+
+  Future<void> changeReportTimeline(ReportTimeline timeline) async {
+    await stopAudio();
+    if (!mounted) return;
+    final dates = reportPeriod(timeline, reportAnchor);
+    setState(() {
+      reportAllDates = false;
+      reportTimeline = timeline;
+      reportStart = dates.start;
+      reportEnd = dates.end;
+    });
   }
 
-  Widget insightsPage() => Column(
-    crossAxisAlignment: CrossAxisAlignment.start,
-    children: [
-      SectionHeading(
-        tr(
-          'Good conversations. Better decisions.',
-          'अच्छी बातचीत, बेहतर फ़ैसले।',
-        ),
-        subtitle: 'Your shop summary · All captured sessions',
+  Future<void> showAllReportDates() async {
+    await stopAudio();
+    if (mounted) setState(() => reportAllDates = true);
+  }
+
+  Future<void> chooseReportDates() async {
+    final selected = await showDateRangePicker(
+      context: context,
+      firstDate: DateTime(2020),
+      lastDate: DateTime(DateTime.now().year + 1, 12, 31),
+      initialDateRange: DateTimeRange(
+        start: insightsReport.start,
+        end: insightsReport.end,
       ),
-      const SizedBox(height: 24),
-      Panel(
-        color: mint,
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
+      helpText: 'Select report dates (up to one year)',
+    );
+    if (selected == null || !mounted) return;
+    if (selected.end.difference(selected.start).inDays > 365) {
+      setState(() => error = 'Choose a report date range of up to one year.');
+      return;
+    }
+    await stopAudio();
+    if (mounted) {
+      setState(() {
+        reportAllDates = false;
+        reportAnchor = calendarDay(selected.end);
+        reportStart = calendarDay(selected.start);
+        reportEnd = calendarDay(selected.end);
+      });
+    }
+  }
+
+  Widget insightsPage() {
+    final report = insightsReport;
+    final products = report.products;
+    final events = report.events;
+    final stats = report.stats;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        SectionHeading(
+          tr(
+            'Good conversations. Better decisions.',
+            'अच्छी बातचीत, बेहतर फ़ैसले।',
+          ),
+          subtitle:
+              '${reportAllDates ? 'All dates' : report.label} report · ${report.dates}',
+        ),
+        const SizedBox(height: 18),
+        Wrap(
+          spacing: 10,
+          runSpacing: 10,
+          crossAxisAlignment: WrapCrossAlignment.center,
           children: [
-            const Tag('YOUR SHOP BRIEF', icon: Icons.auto_awesome),
-            const SizedBox(height: 18),
-            SelectableText(
-              displaySummary,
-              style: const TextStyle(fontSize: 14, height: 1.9),
+            ChoiceChip(
+              label: const Text('All dates'),
+              selected: reportAllDates,
+              onSelected: busy ? null : (_) => showAllReportDates(),
             ),
-            const SizedBox(height: 20),
-            Wrap(
-              spacing: 10,
-              runSpacing: 10,
-              children: [
-                FilledButton.icon(
-                  onPressed: () async {
-                    await Clipboard.setData(
-                      ClipboardData(text: displaySummary),
-                    );
-                    if (mounted) {
-                      ScaffoldMessenger.of(context).showSnackBar(
-                        const SnackBar(content: Text('Shop summary copied')),
+            ...ReportTimeline.values.map(
+              (timeline) => ChoiceChip(
+                label: Text(switch (timeline) {
+                  ReportTimeline.daily => 'Daily',
+                  ReportTimeline.weekly => 'Weekly',
+                  ReportTimeline.monthly => 'Monthly',
+                }),
+                selected: !reportAllDates && reportTimeline == timeline,
+                onSelected: busy ? null : (_) => changeReportTimeline(timeline),
+              ),
+            ),
+            OutlinedButton.icon(
+              onPressed: busy ? null : chooseReportDates,
+              icon: const Icon(Icons.date_range_outlined, size: 18),
+              label: Text(
+                '${reportAllDates ? 'Choose dates · ' : ''}${report.dates}',
+              ),
+            ),
+          ],
+        ),
+        const SizedBox(height: 10),
+        const Text(
+          'All dates matches the other pages. Daily, Weekly and Monthly filter around the selected reference date. Dates are inclusive in your device timezone; weeks start on Monday.',
+          style: TextStyle(fontSize: 11, color: muted),
+        ),
+        const SizedBox(height: 12),
+        Text(
+          '${report.stats['conversations']} of ${conversations.length} conversations in this shop are included. Reference date: ${reportDate(reportAnchor)}.',
+          style: const TextStyle(fontSize: 12, color: muted),
+        ),
+        if (report.conversations.isEmpty && conversations.isNotEmpty) ...[
+          const SizedBox(height: 12),
+          const Text(
+            'No conversations fall within these dates. Your saved analytics are still available; choose All dates to include them.',
+            style: TextStyle(color: orange, fontSize: 12),
+          ),
+          TextButton(
+            onPressed: busy ? null : () => showAllReportDates(),
+            child: const Text('Show all saved analytics'),
+          ),
+        ],
+        const SizedBox(height: 20),
+        Panel(
+          color: mint,
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              const Tag('YOUR SHOP BRIEF', icon: Icons.auto_awesome),
+              const SizedBox(height: 18),
+              SelectableText(
+                displaySummary,
+                style: const TextStyle(fontSize: 14, height: 1.9),
+              ),
+              const SizedBox(height: 20),
+              Wrap(
+                spacing: 10,
+                runSpacing: 10,
+                children: [
+                  FilledButton.icon(
+                    onPressed: () async {
+                      await Clipboard.setData(
+                        ClipboardData(text: displaySummary),
                       );
-                    }
-                  },
-                  icon: const Icon(Icons.copy, size: 16),
-                  label: const Text('Copy summary'),
-                ),
-                OutlinedButton.icon(
-                  onPressed: busy
-                      ? null
-                      : () => perform(() async {
-                          final result = await api!.post('/api/summary', {
-                            'text': summary,
-                            'language': language,
-                          });
-                          translatedSummary = result['text'];
-                          translatedSource = summary;
-                        }),
-                  icon: const Icon(Icons.translate, size: 17),
-                  label: Text('Read in ${languages[language]}'),
-                ),
-                if (voice.playbackSupported)
-                  playButton(
-                    displaySummary,
-                    'Listen to summary',
-                    locale: translatedSource == summary ? language : 'en',
+                      if (mounted) {
+                        ScaffoldMessenger.of(context).showSnackBar(
+                          const SnackBar(content: Text('Shop summary copied')),
+                        );
+                      }
+                    },
+                    icon: const Icon(Icons.copy, size: 16),
+                    label: const Text('Copy summary'),
                   ),
-                if (playingAudio) stopAudioButton(),
-              ],
-            ),
-          ],
-        ),
-      ),
-      const SizedBox(height: 22),
-      opportunityPanel(),
-      const SizedBox(height: 22),
-      Panel(
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            const SectionHeading(
-              'A useful next step',
-              subtitle: 'Based on your conversations, not a forecast',
-            ),
-            const SizedBox(height: 16),
-            ...products
-                .where((p) => (p['request'] as num) > 0)
-                .take(3)
-                .map(
-                  (p) => ListTile(
-                    contentPadding: EdgeInsets.zero,
-                    leading: const Icon(
-                      Icons.add_business_outlined,
-                      color: green,
+                  OutlinedButton.icon(
+                    onPressed: busy ? null : () => readReport(),
+                    icon: const Icon(Icons.translate, size: 17),
+                    label: Text('Read in ${languages[language]}'),
+                  ),
+                  if (voice.playbackSupported)
+                    OutlinedButton.icon(
+                      onPressed: busy ? null : () => readReport(listen: true),
+                      icon: const Icon(Icons.play_circle_outline, size: 18),
+                      label: Text('Listen in ${languages[language]}'),
                     ),
-                    title: Text(
-                      'Ask your supplier about ${p['name']}',
-                      style: const TextStyle(
-                        fontSize: 13,
-                        fontWeight: FontWeight.w700,
+                  if (playingAudio) stopAudioButton(),
+                ],
+              ),
+              const SizedBox(height: 10),
+              const Text(
+                'Playback uses voices available on your device. Other languages are translated with Gemini before reading aloud.',
+                style: TextStyle(fontSize: 11, color: muted),
+              ),
+            ],
+          ),
+        ),
+        const SizedBox(height: 22),
+        opportunityPanel(source: products),
+        const SizedBox(height: 22),
+        Panel(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              const SectionHeading(
+                'A useful next step',
+                subtitle: 'Based on your conversations, not a forecast',
+              ),
+              const SizedBox(height: 16),
+              ...products
+                  .where((p) => (p['request'] as num) > 0)
+                  .take(3)
+                  .map(
+                    (p) => ListTile(
+                      contentPadding: EdgeInsets.zero,
+                      leading: const Icon(
+                        Icons.add_business_outlined,
+                        color: green,
                       ),
+                      title: Text(
+                        'Ask your supplier about ${p['name']}',
+                        style: const TextStyle(
+                          fontSize: 13,
+                          fontWeight: FontWeight.w700,
+                        ),
+                      ),
+                      subtitle: Text(
+                        '${p['request']} enquiries captured. Try a small quantity before committing to stock.',
+                        style: const TextStyle(fontSize: 11, color: muted),
+                      ),
+                      onTap: () => showProduct(p),
                     ),
-                    subtitle: Text(
-                      '${p['request']} enquiries captured. Try a small quantity before committing to stock.',
-                      style: const TextStyle(fontSize: 11, color: muted),
-                    ),
-                    onTap: () => showProduct(p),
                   ),
+              if (!products.any((p) => p['request'] > 0))
+                const Text(
+                  'Capture more conversations to discover new product requests.',
+                  style: TextStyle(fontSize: 12, color: muted),
                 ),
-            if (!products.any((p) => p['request'] > 0))
-              const Text(
-                'Capture more conversations to discover new product requests.',
-                style: TextStyle(fontSize: 12, color: muted),
-              ),
-          ],
+            ],
+          ),
         ),
-      ),
-      const SizedBox(height: 22),
-      Panel(
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            SectionHeading(
-              'Keep the insights honest',
-              subtitle:
-                  '${stats['review'] ?? 0} observations waiting for your review',
-            ),
-            const SizedBox(height: 12),
-            ...events
-                .where((e) => e['reviewed'] == 0 && e['excluded'] == 0)
-                .take(5)
-                .map(eventTile),
-            if (events.isEmpty)
-              const Text(
-                'No observations yet.',
-                style: TextStyle(color: muted),
+        const SizedBox(height: 22),
+        Panel(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              SectionHeading(
+                'Keep the insights honest',
+                subtitle:
+                    '${stats['review'] ?? 0} observations waiting for your review',
               ),
-          ],
+              const SizedBox(height: 12),
+              ...events
+                  .where((e) => e['reviewed'] == 0 && e['excluded'] == 0)
+                  .take(5)
+                  .map(eventTile),
+              if (events.isEmpty)
+                const Text(
+                  'No observations yet.',
+                  style: TextStyle(color: muted),
+                ),
+            ],
+          ),
         ),
-      ),
-    ],
-  );
+      ],
+    );
+  }
 
   Widget eventTile(Map<String, dynamic> e) => ListTile(
     contentPadding: EdgeInsets.zero,
@@ -2801,8 +2976,14 @@ class _KiranaAppState extends State<KiranaApp> {
             ),
             const SizedBox(height: 10),
             TextButton(
-              onPressed: busy ? null : openSample,
-              child: const Text('Load sample conversations'),
+              onPressed: busy
+                  ? null
+                  : sample
+                  ? startOwnShop
+                  : openSample,
+              child: Text(
+                sample ? 'Switch to your shop' : 'Switch to demo shop',
+              ),
             ),
           ],
         ),
@@ -2840,25 +3021,24 @@ class _KiranaAppState extends State<KiranaApp> {
 
   Future<void> startOwnShop() => perform(() async {
     await voice.stop();
+    await stopAudio();
+    listening = false;
     final token = await prefs.getString('real_token') ?? const Uuid().v4();
+    final target = ShopApi(token, base: api!.base);
+    final nextState = await target.get('/api/state');
+    await prefs.setString('real_token', token);
     await prefs.setString('shop_token', token);
     await prefs.setBool('sample', false);
     setState(() {
-      api = ShopApi(token, base: api!.base);
-      state = {};
-      stage = 1;
+      api = target;
+      state = nextState;
+      stage = profile.isNotEmpty ? 2 : 1;
       sample = false;
       listening = false;
       setupController.clear();
       page = 0;
       customerFilter = '';
     });
-    await refresh();
-    if (profile.isNotEmpty && mounted) {
-      setState(() {
-        stage = 2;
-      });
-    }
   });
 
   Future<void> connectionDialog() async {

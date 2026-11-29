@@ -180,6 +180,13 @@ class ApiTests(AnalyticsTests):
             urllib.request.urlopen(self.base + '/api/state')
         self.assertEqual(caught.exception.code, 400)
 
+    def test_long_report_is_translated_without_truncation(self):
+        text = 'Daily report for selected dates. ' * 600
+        with patch.object(app, 'gemini', return_value={'text': 'Translated report'}) as provider:
+            self.assertEqual(self.req('/api/summary', {'text': text, 'language': 'hi'})['text'], 'Translated report')
+            self.assertIn(text.strip(), provider.call_args.args[0])
+        self.assertEqual(self.req('/api/summary', {'text': text, 'language': 'en'})['text'], text.strip())
+
     def audio_request(self, kind='shop', request_id='audio-1'):
         audio = io.BytesIO()
         with wave.open(audio, 'wb') as wav:

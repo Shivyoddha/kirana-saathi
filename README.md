@@ -6,13 +6,19 @@ Choose a language, describe your shop, review the resulting profile, and start a
 
 ![Sample shop dashboard](screenshots/overview-desktop.png)
 
+## Listen to a dated report
+
+Open **Insights & report**. It starts with **All dates**, matching the analytics totals on the other pages. Choose **Daily**, **Weekly**, or **Monthly** to filter around the reference date, or use the date-range button for custom dates. Switching between timeline options keeps the reference date fixed. The report shows how many saved conversations are included; an empty selection offers **Show all saved analytics**. Dates are inclusive in your device timezone; weeks start on Monday. All report totals, recommendations, review items, and the timeline use only conversations in that range. Periods with no conversations are omitted from the timeline, and empty ranges explicitly show that there is no data.
+
+Select a language from the header and choose **Listen in [language]**. Gemini translates the selected report automatically before device text-to-speech reads it aloud. **Read in [language]** displays the translation without playback; **Stop audio** ends playback. Changing dates, timeline, language, or shop stops the previous narration. Non-English reports need the Gemini key, and playback depends on voices available on your browser/device.
+
 ## Try it without keys
 
 ```bash
 docker compose up --build
 ```
 
-Open **http://localhost:8080**. Select a language and choose **Explore a sample shop**. The sample includes a fictional owner and five fictional customers. Open Conversations to filter by customer and play their scripted exchanges; open Insights to hear the summary using device text-to-speech. These are spoken transcripts, not recorded customer audio. [USB phone testing](docs/local-phone-test.md).
+Open **http://localhost:8080**. Select a language and choose **Explore a sample shop**. The sample includes a fictional owner and five fictional customers. Open Conversations to filter by customer and play their scripted exchanges; open Insights to hear the summary using device text-to-speech. These are spoken transcripts, not recorded customer audio. After setting up your own shop, use **Demo shop** above the dashboard (or **Switch to demo shop** in Settings) to return to the demo, even when your shop has no conversations. Select **Your shop** to return to your business. Each shop keeps its own profile and conversations; sample data is created only on the first demo visit and is not reloaded when you switch back. [USB phone testing](docs/local-phone-test.md).
 
 Fourteen labelled sample exchanges produce six purchase signals, three unavailable-product requests and two appreciations. Sample and real shops use separate workspaces.
 
@@ -57,7 +63,7 @@ In PowerShell, use `$env:HOST_PORT='8080'` followed by `docker compose up --buil
 
 To use voice in the browser:
 
-1. Open **http://localhost:8080**, choose your language, and select **Set up yours** if you are in the sample shop.
+1. Open **http://localhost:8080**, choose your language, and select **Your shop** if you are in the sample shop.
 2. Tap the microphone and allow browser microphone access. Speak your shop story, then tap again to finish and transcribe it. Wait for the text before choosing **Understand my shop** and reviewing the profile.
 3. From the dashboard, choose **Start listening** and confirm people have been informed. Audio is processed in 20-second windows; pause/stop also uploads the final partial clip. Wait for processing before checking Conversations and Insights.
 4. For a short exchange, open **Add conversation → Record with Gemini**, finish dictating, review the transcript, and select **Find insights**.
